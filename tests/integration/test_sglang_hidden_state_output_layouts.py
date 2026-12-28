@@ -122,10 +122,17 @@ def _vendored(file_name: str) -> tuple[str, str]:
     return header, body
 
 
+def _stubbed_import(module: str) -> bool:
+    # zmq is an SGLang runtime dependency that the CPU CI image does not ship;
+    # the output streamer imports it only for a type annotation.
+    return module.startswith("sglang") or module.split(".")[0] == "zmq"
+
+
 def _stub_sglang_imports(body: str) -> str:
     """Bind every top-level ``from sglang... import`` name to a MagicMock.
 
-    The method sources stay byte-identical, so the rewrite sees the real code.
+    Top-level ``import zmq`` is stubbed the same way. The method sources stay
+    byte-identical, so the rewrite sees the real code.
     """
     tree = ast.parse(body)
     lines = body.splitlines(keepends=True)
@@ -134,9 +141,9 @@ def _stub_sglang_imports(body: str) -> str:
         if not isinstance(node, (ast.Import, ast.ImportFrom)):
             continue
         if isinstance(node, ast.ImportFrom):
-            if not (node.module or "").startswith("sglang"):
+            if not _stubbed_import(node.module or ""):
                 continue
-        elif not any(alias.name.startswith("sglang") for alias in node.names):
+        elif not any(_stubbed_import(alias.name) for alias in node.names):
             continue
         names = [alias.asname or alias.name.split(".")[0] for alias in node.names]
         stub = "".join(f"{name} = _SGLangStub(name={name!r})\n" for name in names)
